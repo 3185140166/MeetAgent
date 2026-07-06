@@ -45,10 +45,6 @@ tests/
 # 临时文件
 _*.txt
 
-# Algorithm Lab 本地实验配置与报告
-algorithm_lab/configs/*.local.json
-algorithm_lab/reports/*.json
-
 # 本地私有文档（不公开）
 docs/
 CURRENT_PROJECT_STATE.md

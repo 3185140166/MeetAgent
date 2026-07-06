@@ -10,3 +10,5 @@ jieba==0.42.1
 # 向量检索
 sentence-transformers==5.5.1
 chromadb==1.5.9
+sentencepiece
+protobuf
