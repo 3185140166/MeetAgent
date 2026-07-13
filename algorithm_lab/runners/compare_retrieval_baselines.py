@@ -26,6 +26,12 @@ def main() -> None:
     )
     parser.add_argument("--top-k", type=int, default=8)
     parser.add_argument(
+        "--multi-query-source",
+        choices=["dataset", "agent"],
+        default="dataset",
+        help="For multi_query_* baselines: use dataset queries or dynamically generated Agent queries.",
+    )
+    parser.add_argument(
         "--user-scope",
         choices=["sample", "dataset", "all"],
         default="dataset",
@@ -39,7 +45,13 @@ def main() -> None:
 
     dataset = load_jsonl(Path(args.dataset))
     reports = [
-        run_eval(dataset, baseline=baseline, top_k=args.top_k, user_scope=args.user_scope)
+        run_eval(
+            dataset,
+            baseline=baseline,
+            top_k=args.top_k,
+            user_scope=args.user_scope,
+            multi_query_source=args.multi_query_source,
+        )
         for baseline in args.baselines
     ]
 
@@ -74,6 +86,7 @@ def main() -> None:
                 {
                     "top_k": args.top_k,
                     "user_scope": args.user_scope,
+                    "multi_query_source": args.multi_query_source,
                     "rows": rows,
                     "reports": reports,
                 },

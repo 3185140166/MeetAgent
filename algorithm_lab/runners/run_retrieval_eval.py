@@ -34,6 +34,12 @@ def _queries_for_sample(sample: dict) -> list[str]:
     return [str(sample.get("question") or "")]
 
 
+def _agent_queries_for_sample(sample: dict) -> list[str]:
+    from algorithm_lab.agent_query_generation import generate_multi_queries
+
+    return generate_multi_queries(str(sample.get("question") or ""))
+
+
 def _dataset_user_ids(dataset: list[dict]) -> list[str]:
     return sorted({
         str(sample.get("user_id")).strip()
@@ -52,7 +58,15 @@ def _user_filter_for_sample(sample: dict, user_scope: str, dataset_user_ids: lis
     raise ValueError(f"unknown user_scope: {user_scope}")
 
 
-def run_eval(dataset: list[dict], baseline: str, top_k: int, user_scope: str = "dataset") -> dict:
+def run_eval(
+    dataset: list[dict],
+    baseline: str,
+    top_k: int,
+    user_scope: str = "dataset",
+    multi_query_source: str = "dataset",
+) -> dict:
+    if multi_query_source not in {"dataset", "agent"}:
+        raise ValueError(f"unknown multi_query_source: {multi_query_source}")
     baseline_fn = BASELINES[baseline]
     details: list[dict] = []
     metrics = []
@@ -61,8 +75,14 @@ def run_eval(dataset: list[dict], baseline: str, top_k: int, user_scope: str = "
     for sample in dataset:
         user_filter = _user_filter_for_sample(sample, user_scope, dataset_user_ids)
         if baseline.startswith("multi_query"):
-            hits = baseline_fn(_queries_for_sample(sample), user_id=user_filter, top_k=top_k)
+            queries = (
+                _agent_queries_for_sample(sample)
+                if multi_query_source == "agent"
+                else _queries_for_sample(sample)
+            )
+            hits = baseline_fn(queries, user_id=user_filter, top_k=top_k)
         else:
+            queries = None
             hits = baseline_fn(str(sample.get("question") or ""), user_id=user_filter, top_k=top_k)
 
         item_metrics = evaluate_retrieval(hits, sample)
@@ -70,6 +90,7 @@ def run_eval(dataset: list[dict], baseline: str, top_k: int, user_scope: str = "
         details.append({
             "id": sample.get("id"),
             "question": sample.get("question"),
+            "queries": queries,
             "metrics": item_metrics.to_dict(),
             "top_hits": [
                 {
@@ -91,6 +112,7 @@ def run_eval(dataset: list[dict], baseline: str, top_k: int, user_scope: str = "
         "baseline": baseline,
         "top_k": top_k,
         "user_scope": user_scope,
+        "multi_query_source": multi_query_source if baseline.startswith("multi_query") else None,
         "dataset_user_ids": dataset_user_ids,
         "summary": aggregate_metrics(metrics),
         "details": details,
@@ -102,6 +124,15 @@ def main() -> None:
     parser.add_argument("--dataset", required=True, help="JSONL evaluation dataset")
     parser.add_argument("--baseline", choices=sorted(BASELINES), default="bm25")
     parser.add_argument("--top-k", type=int, default=8)
+    parser.add_argument(
+        "--multi-query-source",
+        choices=["dataset", "agent"],
+        default="dataset",
+        help=(
+            "For multi_query_* baselines: dataset=use sample.queries; "
+            "agent=ask the production Agent to call multi_search_meetings."
+        ),
+    )
     parser.add_argument(
         "--user-scope",
         choices=["sample", "dataset", "all"],
@@ -115,7 +146,13 @@ def main() -> None:
     args = parser.parse_args()
 
     dataset = load_jsonl(Path(args.dataset))
-    report = run_eval(dataset, baseline=args.baseline, top_k=args.top_k, user_scope=args.user_scope)
+    report = run_eval(
+        dataset,
+        baseline=args.baseline,
+        top_k=args.top_k,
+        user_scope=args.user_scope,
+        multi_query_source=args.multi_query_source,
+    )
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:

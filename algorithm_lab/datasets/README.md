@@ -216,6 +216,28 @@ Baseline meanings:
 - `hybrid_rrf`: project hybrid retrieval, sparse BM25 + dense, fused by RRF.
 - `multi_query_*`: same retrieval method run over `sample.queries` and fused by RRF; useful only when `queries` contains real query rewrites.
 
+### Dynamic Agent multi-query evaluation
+
+By default, `multi_query_*` baselines use the static `sample.queries` field for
+reproducibility. To evaluate the online behavior instead, pass
+`--multi-query-source agent`. The runner reuses the production Agent system
+prompt, LLM client, and `multi_search_meetings` tool schema; it records the
+queries returned by the Agent in each report detail.
+
+```bash
+python -m algorithm_lab.runners.compare_retrieval_baselines \
+  --dataset algorithm_lab/datasets/meeting_retrieval_eval.multi_evidence_final_50.jsonl \
+  --baselines bm25 multi_query_bm25 hybrid_rrf multi_query_hybrid \
+  --multi-query-source agent \
+  --top-k 8 \
+  --user-scope dataset \
+  --output algorithm_lab/reports/retrieval_agent_multi_query_multi_evidence_50.json
+```
+
+This mode makes one LLM request per sample and is non-deterministic. Preserve
+the generated-query report (or promote its `details[].queries` into a frozen
+dataset) before comparing later retrieval changes.
+
 ## Review Status
 
 Recommended status meanings:
