@@ -7,7 +7,7 @@ import argparse
 import json
 from pathlib import Path
 
-from algorithm_lab.baselines.retrieval import BASELINES
+from algorithm_lab.baselines.retrieval import BASELINES, DEFAULT_ORIGINAL_QUERY_WEIGHT
 from algorithm_lab.runners.run_retrieval_eval import load_jsonl, run_eval
 
 
@@ -32,6 +32,18 @@ def main() -> None:
         help="For multi_query_* baselines: use dataset queries or dynamically generated Agent queries.",
     )
     parser.add_argument(
+        "--multi-query-original-weight",
+        type=float,
+        default=DEFAULT_ORIGINAL_QUERY_WEIGHT,
+        help="RRF weight for the original question; generated rewrites use weight 1.0.",
+    )
+    parser.add_argument(
+        "--multi-query-max-rewrites",
+        type=int,
+        default=3,
+        help="Maximum number of rewrites in addition to the original question.",
+    )
+    parser.add_argument(
         "--user-scope",
         choices=["sample", "dataset", "all"],
         default="dataset",
@@ -51,6 +63,8 @@ def main() -> None:
             top_k=args.top_k,
             user_scope=args.user_scope,
             multi_query_source=args.multi_query_source,
+            multi_query_original_weight=args.multi_query_original_weight,
+            multi_query_max_rewrites=args.multi_query_max_rewrites,
         )
         for baseline in args.baselines
     ]
@@ -87,6 +101,8 @@ def main() -> None:
                     "top_k": args.top_k,
                     "user_scope": args.user_scope,
                     "multi_query_source": args.multi_query_source,
+                    "multi_query_original_weight": args.multi_query_original_weight,
+                    "multi_query_max_rewrites": args.multi_query_max_rewrites,
                     "rows": rows,
                     "reports": reports,
                 },

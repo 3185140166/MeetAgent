@@ -7,7 +7,7 @@ import asyncio
 import json
 
 
-def _clean_queries(values, max_queries: int = 6) -> list[str]:
+def _clean_queries(values, max_queries: int = 3) -> list[str]:
     queries: list[str] = []
     seen: set[str] = set()
     for value in values or []:
@@ -42,7 +42,7 @@ async def _request_agent_queries(question: str) -> list[str]:
                 "role": "user",
                 "content": (
                     "Call multi_search_meetings for the meeting question below. "
-                    "Generate 3-6 semantically complementary queries suitable for "
+                    "Generate 2-3 semantically complementary query rewrites suitable for "
                     "retrieving meeting transcripts. Do not answer the question or "
                     "call any other tool.\n\n"
                     f"Question: {question}"

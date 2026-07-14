@@ -238,6 +238,23 @@ This mode makes one LLM request per sample and is non-deterministic. Preserve
 the generated-query report (or promote its `details[].queries` into a frozen
 dataset) before comparing later retrieval changes.
 
+The evaluation runner keeps the original question as the first query, limits
+Agent rewrites to three by default, and applies weighted RRF with weight `2.0`
+for the original question and `1.0` for each rewrite. These settings protect a
+strong exact-match result from being displaced by consensus among broad
+rewrites. They can be changed for ablations:
+
+```bash
+python -m algorithm_lab.runners.compare_retrieval_baselines \
+  --dataset algorithm_lab/datasets/meeting_retrieval_eval.final_150.jsonl \
+  --baselines bm25 multi_query_bm25 hybrid_rrf multi_query_hybrid \
+  --multi-query-source agent \
+  --multi-query-original-weight 2.0 \
+  --multi-query-max-rewrites 3 \
+  --top-k 8 \
+  --user-scope dataset
+```
+
 ## Review Status
 
 Recommended status meanings:

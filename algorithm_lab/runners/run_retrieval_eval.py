@@ -7,7 +7,7 @@ import argparse
 import json
 from pathlib import Path
 
-from algorithm_lab.baselines.retrieval import BASELINES
+from algorithm_lab.baselines.retrieval import BASELINES, DEFAULT_ORIGINAL_QUERY_WEIGHT
 from algorithm_lab.metrics.retrieval_metrics import aggregate_metrics, evaluate_retrieval
 
 UserFilter = str | list[str] | None
@@ -27,17 +27,43 @@ def load_jsonl(path: Path) -> list[dict]:
     return rows
 
 
-def _queries_for_sample(sample: dict) -> list[str]:
+def _merge_original_and_rewrites(
+    question: str,
+    rewrites: list,
+    max_rewrites: int,
+) -> list[str]:
+    question = str(question or "").strip()
+    queries = [question] if question else []
+    if max_rewrites == 0:
+        return queries
+    seen = set(queries)
+    for value in rewrites or []:
+        query = str(value or "").strip()
+        if not query or query in seen:
+            continue
+        seen.add(query)
+        queries.append(query)
+        if len(queries) - (1 if question else 0) >= max_rewrites:
+            break
+    return queries
+
+
+def _queries_for_sample(sample: dict, max_rewrites: int = 3) -> list[str]:
     queries = sample.get("queries")
-    if isinstance(queries, list) and queries:
-        return [str(query) for query in queries]
-    return [str(sample.get("question") or "")]
+    rewrites = queries if isinstance(queries, list) else []
+    return _merge_original_and_rewrites(
+        str(sample.get("question") or ""),
+        rewrites,
+        max_rewrites=max_rewrites,
+    )
 
 
-def _agent_queries_for_sample(sample: dict) -> list[str]:
+def _agent_queries_for_sample(sample: dict, max_rewrites: int = 3) -> list[str]:
     from algorithm_lab.agent_query_generation import generate_multi_queries
 
-    return generate_multi_queries(str(sample.get("question") or ""))
+    question = str(sample.get("question") or "")
+    rewrites = generate_multi_queries(question)
+    return _merge_original_and_rewrites(question, rewrites, max_rewrites=max_rewrites)
 
 
 def _dataset_user_ids(dataset: list[dict]) -> list[str]:
@@ -64,9 +90,15 @@ def run_eval(
     top_k: int,
     user_scope: str = "dataset",
     multi_query_source: str = "dataset",
+    multi_query_original_weight: float = DEFAULT_ORIGINAL_QUERY_WEIGHT,
+    multi_query_max_rewrites: int = 3,
 ) -> dict:
     if multi_query_source not in {"dataset", "agent"}:
         raise ValueError(f"unknown multi_query_source: {multi_query_source}")
+    if multi_query_original_weight <= 0:
+        raise ValueError("multi_query_original_weight must be positive")
+    if multi_query_max_rewrites < 0:
+        raise ValueError("multi_query_max_rewrites must not be negative")
     baseline_fn = BASELINES[baseline]
     details: list[dict] = []
     metrics = []
@@ -76,13 +108,24 @@ def run_eval(
         user_filter = _user_filter_for_sample(sample, user_scope, dataset_user_ids)
         if baseline.startswith("multi_query"):
             queries = (
-                _agent_queries_for_sample(sample)
+                _agent_queries_for_sample(sample, max_rewrites=multi_query_max_rewrites)
                 if multi_query_source == "agent"
-                else _queries_for_sample(sample)
+                else _queries_for_sample(sample, max_rewrites=multi_query_max_rewrites)
             )
-            hits = baseline_fn(queries, user_id=user_filter, top_k=top_k)
+            query_weights = (
+                [multi_query_original_weight] + [1.0] * (len(queries) - 1)
+                if queries
+                else []
+            )
+            hits = baseline_fn(
+                queries,
+                user_id=user_filter,
+                top_k=top_k,
+                query_weights=query_weights,
+            )
         else:
             queries = None
+            query_weights = None
             hits = baseline_fn(str(sample.get("question") or ""), user_id=user_filter, top_k=top_k)
 
         item_metrics = evaluate_retrieval(hits, sample)
@@ -91,6 +134,7 @@ def run_eval(
             "id": sample.get("id"),
             "question": sample.get("question"),
             "queries": queries,
+            "query_weights": query_weights,
             "metrics": item_metrics.to_dict(),
             "top_hits": [
                 {
@@ -101,6 +145,7 @@ def run_eval(
                     "create_time": hit.get("create_time"),
                     "score": hit.get("multi_rrf_score") or hit.get("rrf_score") or hit.get("score"),
                     "matched_queries": hit.get("matched_queries"),
+                    "matched_query_weights": hit.get("matched_query_weights"),
                     "text_preview": str(hit.get("text") or "")[:160],
                 }
                 for index, hit in enumerate(hits, 1)
@@ -113,6 +158,12 @@ def run_eval(
         "top_k": top_k,
         "user_scope": user_scope,
         "multi_query_source": multi_query_source if baseline.startswith("multi_query") else None,
+        "multi_query_original_weight": (
+            multi_query_original_weight if baseline.startswith("multi_query") else None
+        ),
+        "multi_query_max_rewrites": (
+            multi_query_max_rewrites if baseline.startswith("multi_query") else None
+        ),
         "dataset_user_ids": dataset_user_ids,
         "summary": aggregate_metrics(metrics),
         "details": details,
@@ -134,6 +185,18 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--multi-query-original-weight",
+        type=float,
+        default=DEFAULT_ORIGINAL_QUERY_WEIGHT,
+        help="RRF weight for the original question; generated rewrites use weight 1.0.",
+    )
+    parser.add_argument(
+        "--multi-query-max-rewrites",
+        type=int,
+        default=3,
+        help="Maximum number of rewrites in addition to the original question.",
+    )
+    parser.add_argument(
         "--user-scope",
         choices=["sample", "dataset", "all"],
         default="dataset",
@@ -152,6 +215,8 @@ def main() -> None:
         top_k=args.top_k,
         user_scope=args.user_scope,
         multi_query_source=args.multi_query_source,
+        multi_query_original_weight=args.multi_query_original_weight,
+        multi_query_max_rewrites=args.multi_query_max_rewrites,
     )
 
     text = json.dumps(report, ensure_ascii=False, indent=2)

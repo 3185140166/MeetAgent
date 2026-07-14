@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Callable, Iterable, Sequence
 
 RRF_K = 60
+DEFAULT_ORIGINAL_QUERY_WEIGHT = 2.0
 
 
 def _hit_key(hit: dict) -> str:
@@ -24,19 +25,25 @@ def _dedupe_hits(hits: Iterable[dict]) -> list[dict]:
     return result
 
 
-def _rrf_merge(query_hits: list[tuple[str, list[dict]]], top_k: int) -> list[dict]:
+def _rrf_merge(
+    query_hits: list[tuple[str, list[dict], float]],
+    top_k: int,
+) -> list[dict]:
     scores: dict[str, float] = {}
     hits_by_key: dict[str, dict] = {}
     matched_queries: dict[str, list[str]] = {}
+    matched_query_weights: dict[str, list[dict]] = {}
 
-    for query, hits in query_hits:
+    for query, hits, query_weight in query_hits:
         for rank, hit in enumerate(hits, 1):
             key = _hit_key(hit)
-            scores[key] = scores.get(key, 0.0) + 1 / (RRF_K + rank)
+            scores[key] = scores.get(key, 0.0) + query_weight / (RRF_K + rank)
             if key not in hits_by_key:
                 hits_by_key[key] = dict(hit)
                 matched_queries[key] = []
+                matched_query_weights[key] = []
             matched_queries[key].append(query)
+            matched_query_weights[key].append({"query": query, "weight": query_weight})
 
     ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:top_k]
     merged: list[dict] = []
@@ -44,6 +51,7 @@ def _rrf_merge(query_hits: list[tuple[str, list[dict]]], top_k: int) -> list[dic
         hit = dict(hits_by_key[key])
         hit["multi_rrf_score"] = score
         hit["matched_queries"] = matched_queries.get(key, [])
+        hit["matched_query_weights"] = matched_query_weights.get(key, [])
         merged.append(hit)
     return merged
 
@@ -96,33 +104,77 @@ def multi_query(
     user_id: UserFilter,
     top_k: int,
     search_fn: Callable[[str, UserFilter, int], list[dict]],
+    query_weights: Sequence[float] | None = None,
 ) -> list[dict]:
     clean_queries: list[str] = []
-    seen: set[str] = set()
-    for query in queries:
+    weights_by_query: dict[str, float] = {}
+    for index, query in enumerate(queries):
         query = str(query or "").strip()
-        if not query or query in seen:
+        if not query:
             continue
-        seen.add(query)
-        clean_queries.append(query)
+
+        weight = 1.0
+        if query_weights is not None and index < len(query_weights):
+            weight = float(query_weights[index])
+        if weight <= 0:
+            raise ValueError("query weights must be positive")
+
+        if query in weights_by_query:
+            weights_by_query[query] = max(weights_by_query[query], weight)
+        else:
+            clean_queries.append(query)
+            weights_by_query[query] = weight
 
     query_hits = [
-        (query, search_fn(query, user_id, top_k * 2))
+        (query, search_fn(query, user_id, top_k * 2), weights_by_query[query])
         for query in clean_queries
     ]
     return _rrf_merge(query_hits, top_k=top_k)
 
 
-def multi_query_bm25(queries: list[str], user_id: UserFilter = None, top_k: int = 8) -> list[dict]:
-    return multi_query(queries, user_id=user_id, top_k=top_k, search_fn=bm25)
+def multi_query_bm25(
+    queries: list[str],
+    user_id: UserFilter = None,
+    top_k: int = 8,
+    query_weights: Sequence[float] | None = None,
+) -> list[dict]:
+    return multi_query(
+        queries,
+        user_id=user_id,
+        top_k=top_k,
+        search_fn=bm25,
+        query_weights=query_weights,
+    )
 
 
-def multi_query_llm_sparse_bm25(queries: list[str], user_id: UserFilter = None, top_k: int = 8) -> list[dict]:
-    return multi_query(queries, user_id=user_id, top_k=top_k, search_fn=llm_sparse_bm25)
+def multi_query_llm_sparse_bm25(
+    queries: list[str],
+    user_id: UserFilter = None,
+    top_k: int = 8,
+    query_weights: Sequence[float] | None = None,
+) -> list[dict]:
+    return multi_query(
+        queries,
+        user_id=user_id,
+        top_k=top_k,
+        search_fn=llm_sparse_bm25,
+        query_weights=query_weights,
+    )
 
 
-def multi_query_hybrid(queries: list[str], user_id: UserFilter = None, top_k: int = 8) -> list[dict]:
-    return multi_query(queries, user_id=user_id, top_k=top_k, search_fn=hybrid_rrf)
+def multi_query_hybrid(
+    queries: list[str],
+    user_id: UserFilter = None,
+    top_k: int = 8,
+    query_weights: Sequence[float] | None = None,
+) -> list[dict]:
+    return multi_query(
+        queries,
+        user_id=user_id,
+        top_k=top_k,
+        search_fn=hybrid_rrf,
+        query_weights=query_weights,
+    )
 
 
 BASELINES = {
