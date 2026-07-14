@@ -9,6 +9,7 @@ from pathlib import Path
 
 from algorithm_lab.baselines.retrieval import BASELINES, DEFAULT_ORIGINAL_QUERY_WEIGHT
 from algorithm_lab.metrics.retrieval_metrics import aggregate_metrics, evaluate_retrieval
+from algorithm_lab.rerankers import DEFAULT_RERANKER_MODEL, build_cross_encoder_scorer
 
 UserFilter = str | list[str] | None
 
@@ -92,6 +93,12 @@ def run_eval(
     multi_query_source: str = "dataset",
     multi_query_original_weight: float = DEFAULT_ORIGINAL_QUERY_WEIGHT,
     multi_query_max_rewrites: int = 3,
+    multi_query_candidate_k: int = 30,
+    multi_query_reranker: str = "cross_encoder",
+    reranker_model: str = DEFAULT_RERANKER_MODEL,
+    reranker_batch_size: int = 16,
+    reranker_max_length: int = 512,
+    reranker_device: str = "",
 ) -> dict:
     if multi_query_source not in {"dataset", "agent"}:
         raise ValueError(f"unknown multi_query_source: {multi_query_source}")
@@ -99,10 +106,22 @@ def run_eval(
         raise ValueError("multi_query_original_weight must be positive")
     if multi_query_max_rewrites < 0:
         raise ValueError("multi_query_max_rewrites must not be negative")
+    if baseline.startswith("multi_query") and multi_query_candidate_k < top_k:
+        raise ValueError("multi_query_candidate_k must be at least top_k")
+    if multi_query_reranker not in {"cross_encoder", "none"}:
+        raise ValueError(f"unknown multi_query_reranker: {multi_query_reranker}")
     baseline_fn = BASELINES[baseline]
     details: list[dict] = []
     metrics = []
     dataset_user_ids = _dataset_user_ids(dataset)
+    rerank_fn = None
+    if baseline.startswith("multi_query") and multi_query_reranker == "cross_encoder":
+        rerank_fn = build_cross_encoder_scorer(
+            model_name_or_path=reranker_model,
+            batch_size=reranker_batch_size,
+            max_length=reranker_max_length,
+            device=reranker_device,
+        )
 
     for sample in dataset:
         user_filter = _user_filter_for_sample(sample, user_scope, dataset_user_ids)
@@ -122,6 +141,9 @@ def run_eval(
                 user_id=user_filter,
                 top_k=top_k,
                 query_weights=query_weights,
+                candidate_k=multi_query_candidate_k,
+                rerank_query=str(sample.get("question") or ""),
+                rerank_fn=rerank_fn,
             )
         else:
             queries = None
@@ -135,6 +157,9 @@ def run_eval(
             "question": sample.get("question"),
             "queries": queries,
             "query_weights": query_weights,
+            "candidate_count": (
+                hits[0].get("multi_candidate_count") if hits else 0
+            ),
             "metrics": item_metrics.to_dict(),
             "top_hits": [
                 {
@@ -143,7 +168,15 @@ def run_eval(
                     "note_id": hit.get("note_id"),
                     "title": hit.get("title"),
                     "create_time": hit.get("create_time"),
-                    "score": hit.get("multi_rrf_score") or hit.get("rrf_score") or hit.get("score"),
+                    "score": (
+                        hit.get("rerank_score")
+                        if hit.get("rerank_score") is not None
+                        else hit.get("multi_rrf_score") or hit.get("rrf_score") or hit.get("score")
+                    ),
+                    "rerank_score": hit.get("rerank_score"),
+                    "multi_rrf_score": hit.get("multi_rrf_score"),
+                    "multi_rrf_rank": hit.get("multi_rrf_rank"),
+                    "multi_candidate_count": hit.get("multi_candidate_count"),
                     "matched_queries": hit.get("matched_queries"),
                     "matched_query_weights": hit.get("matched_query_weights"),
                     "text_preview": str(hit.get("text") or "")[:160],
@@ -163,6 +196,17 @@ def run_eval(
         ),
         "multi_query_max_rewrites": (
             multi_query_max_rewrites if baseline.startswith("multi_query") else None
+        ),
+        "multi_query_candidate_k": (
+            multi_query_candidate_k if baseline.startswith("multi_query") else None
+        ),
+        "multi_query_reranker": (
+            multi_query_reranker if baseline.startswith("multi_query") else None
+        ),
+        "reranker_model": (
+            reranker_model
+            if baseline.startswith("multi_query") and multi_query_reranker == "cross_encoder"
+            else None
         ),
         "dataset_user_ids": dataset_user_ids,
         "summary": aggregate_metrics(metrics),
@@ -197,6 +241,30 @@ def main() -> None:
         help="Maximum number of rewrites in addition to the original question.",
     )
     parser.add_argument(
+        "--multi-query-candidate-k",
+        type=int,
+        default=30,
+        help="RRF candidate pool size before reranking; must be at least top-k.",
+    )
+    parser.add_argument(
+        "--multi-query-reranker",
+        choices=["cross_encoder", "none"],
+        default="cross_encoder",
+        help="Final ranking method for multi-query candidates.",
+    )
+    parser.add_argument(
+        "--reranker-model",
+        default=DEFAULT_RERANKER_MODEL,
+        help="Local path or Hugging Face model ID for the CrossEncoder reranker.",
+    )
+    parser.add_argument("--reranker-batch-size", type=int, default=16)
+    parser.add_argument("--reranker-max-length", type=int, default=512)
+    parser.add_argument(
+        "--reranker-device",
+        default="",
+        help="Optional torch device such as cuda, cuda:0, or cpu; empty means auto.",
+    )
+    parser.add_argument(
         "--user-scope",
         choices=["sample", "dataset", "all"],
         default="dataset",
@@ -217,6 +285,12 @@ def main() -> None:
         multi_query_source=args.multi_query_source,
         multi_query_original_weight=args.multi_query_original_weight,
         multi_query_max_rewrites=args.multi_query_max_rewrites,
+        multi_query_candidate_k=args.multi_query_candidate_k,
+        multi_query_reranker=args.multi_query_reranker,
+        reranker_model=args.reranker_model,
+        reranker_batch_size=args.reranker_batch_size,
+        reranker_max_length=args.reranker_max_length,
+        reranker_device=args.reranker_device,
     )
 
     text = json.dumps(report, ensure_ascii=False, indent=2)

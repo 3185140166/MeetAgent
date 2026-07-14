@@ -20,8 +20,8 @@ algorithm_lab/
 
 - `bm25`：复用 `app.search.bm25.search`
 - `hybrid_rrf`：复用 `app.search.hybrid.search`，需要向量索引可用
-- `multi_query_bm25`：多个 query 分别 BM25 检索后用 RRF 融合
-- `multi_query_hybrid`：多个 query 分别 Hybrid 检索后用 RRF 融合，需要向量索引可用
+- `multi_query_bm25`：多个 query 分别 BM25 扩召回，RRF 生成候选池，再用原问题 CrossEncoder 重排
+- `multi_query_hybrid`：多个 query 分别 Hybrid 扩召回，RRF 生成候选池，再用原问题 CrossEncoder 重排，需要向量索引可用
 
 如果向量索引或 embedding 环境不可用，`hybrid_rrf` 和 `multi_query_hybrid` 会失败；这属于实验环境问题，不影响主业务。
 
@@ -82,6 +82,9 @@ python -m algorithm_lab.runners.run_retrieval_eval \
 python -m algorithm_lab.runners.run_retrieval_eval \
   --dataset algorithm_lab/datasets/meeting_retrieval_eval.example.jsonl \
   --baseline multi_query_bm25 \
+  --multi-query-candidate-k 30 \
+  --multi-query-reranker cross_encoder \
+  --reranker-model models/BAAI/bge-reranker-base \
   --top-k 8
 ```
 
@@ -115,7 +118,7 @@ python -m algorithm_lab.runners.compare_retrieval_baselines \
 ## 后续扩展方向
 
 1. 增加向量模型对比：BGE、M3E、Qwen embedding、本地私有 embedding。
-2. 增加 reranker：对 top 50 候选进行 cross-encoder 重排。
+2. 对比不同 reranker：BGE base/large、其他 CrossEncoder，以及候选池 20/30/50 的效果。
 3. 增加 query 改写策略：人工 query、LLM query、多粒度 query、时间约束 query。
 4. 增加工具选择评测：从 `agent_eval_samples` 标注 expected tools。
 5. 增加记忆评测：验证 preference/reflection 是否该召回时召回、不该召回时过滤。
