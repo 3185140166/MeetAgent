@@ -238,11 +238,12 @@ This mode makes one LLM request per sample and is non-deterministic. Preserve
 the generated-query report (or promote its `details[].queries` into a frozen
 dataset) before comparing later retrieval changes.
 
-The evaluation runner keeps the original question as the first query, limits
-Agent rewrites to three by default, and applies weighted RRF with weight `2.0`
-for the original question and `1.0` for each rewrite. These settings protect a
-strong exact-match result from being displaced by consensus among broad
-rewrites. They can be changed for ablations:
+The evaluation runner keeps the original question as the first query and
+limits Agent rewrites to three by default. Weighted RRF (`2.0` for the original
+question and `1.0` for each rewrite) builds a 30-hit candidate pool. The local
+`bge-reranker-base` CrossEncoder then scores every candidate against the
+original question and determines the final Top-K. RRF-only ranking remains
+available with `--multi-query-reranker none` for ablations:
 
 ```bash
 python -m algorithm_lab.runners.compare_retrieval_baselines \
@@ -251,6 +252,9 @@ python -m algorithm_lab.runners.compare_retrieval_baselines \
   --multi-query-source agent \
   --multi-query-original-weight 2.0 \
   --multi-query-max-rewrites 3 \
+  --multi-query-candidate-k 30 \
+  --multi-query-reranker cross_encoder \
+  --reranker-model models/BAAI/bge-reranker-base \
   --top-k 8 \
   --user-scope dataset
 ```

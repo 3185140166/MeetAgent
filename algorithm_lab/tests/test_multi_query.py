@@ -98,6 +98,61 @@ class WeightedRrfTests(unittest.TestCase):
         self.assertEqual(calls, ["same"])
         self.assertEqual(result[0]["multi_rrf_score"], 2.0 / 61)
 
+    def test_cross_encoder_scores_control_final_order(self) -> None:
+        requested_sizes = []
+        hits = {
+            "original": [
+                {"chunk_id": "rrf-first", "text": "broad result"},
+                {"chunk_id": "relevant", "text": "exact answer"},
+            ],
+            "rewrite": [
+                {"chunk_id": "rrf-first", "text": "broad result"},
+                {"chunk_id": "other", "text": "other result"},
+            ],
+        }
+
+        def search(query: str, _user_id, requested_k: int) -> list[dict]:
+            requested_sizes.append(requested_k)
+            return hits[query]
+
+        def rerank(question: str, candidates: list[dict]) -> list[float]:
+            self.assertEqual(question, "original question")
+            return [
+                10.0 if hit["chunk_id"] == "relevant" else 0.0
+                for hit in candidates
+            ]
+
+        result = multi_query(
+            ["original", "rewrite"],
+            user_id=None,
+            top_k=2,
+            search_fn=search,
+            query_weights=[2.0, 1.0],
+            candidate_k=30,
+            rerank_query="original question",
+            rerank_fn=rerank,
+        )
+
+        self.assertEqual(requested_sizes, [30, 30])
+        self.assertEqual(result[0]["chunk_id"], "relevant")
+        self.assertEqual(result[0]["rerank_score"], 10.0)
+        self.assertGreater(result[0]["multi_rrf_rank"], 1)
+
+    def test_reranker_must_score_every_candidate(self) -> None:
+        def search(_query: str, _user_id, _requested_k: int) -> list[dict]:
+            return [{"chunk_id": "one", "text": "one"}]
+
+        with self.assertRaisesRegex(ValueError, "different number of scores"):
+            multi_query(
+                ["original"],
+                user_id=None,
+                top_k=1,
+                search_fn=search,
+                candidate_k=20,
+                rerank_query="original",
+                rerank_fn=lambda _question, _candidates: [],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

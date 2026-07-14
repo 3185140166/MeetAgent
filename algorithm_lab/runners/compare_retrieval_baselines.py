@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from algorithm_lab.baselines.retrieval import BASELINES, DEFAULT_ORIGINAL_QUERY_WEIGHT
+from algorithm_lab.rerankers import DEFAULT_RERANKER_MODEL
 from algorithm_lab.runners.run_retrieval_eval import load_jsonl, run_eval
 
 
@@ -44,6 +45,30 @@ def main() -> None:
         help="Maximum number of rewrites in addition to the original question.",
     )
     parser.add_argument(
+        "--multi-query-candidate-k",
+        type=int,
+        default=30,
+        help="RRF candidate pool size before reranking; must be at least top-k.",
+    )
+    parser.add_argument(
+        "--multi-query-reranker",
+        choices=["cross_encoder", "none"],
+        default="cross_encoder",
+        help="Final ranking method for multi-query candidates.",
+    )
+    parser.add_argument(
+        "--reranker-model",
+        default=DEFAULT_RERANKER_MODEL,
+        help="Local path or Hugging Face model ID for the CrossEncoder reranker.",
+    )
+    parser.add_argument("--reranker-batch-size", type=int, default=16)
+    parser.add_argument("--reranker-max-length", type=int, default=512)
+    parser.add_argument(
+        "--reranker-device",
+        default="",
+        help="Optional torch device such as cuda, cuda:0, or cpu; empty means auto.",
+    )
+    parser.add_argument(
         "--user-scope",
         choices=["sample", "dataset", "all"],
         default="dataset",
@@ -65,6 +90,12 @@ def main() -> None:
             multi_query_source=args.multi_query_source,
             multi_query_original_weight=args.multi_query_original_weight,
             multi_query_max_rewrites=args.multi_query_max_rewrites,
+            multi_query_candidate_k=args.multi_query_candidate_k,
+            multi_query_reranker=args.multi_query_reranker,
+            reranker_model=args.reranker_model,
+            reranker_batch_size=args.reranker_batch_size,
+            reranker_max_length=args.reranker_max_length,
+            reranker_device=args.reranker_device,
         )
         for baseline in args.baselines
     ]
@@ -103,6 +134,9 @@ def main() -> None:
                     "multi_query_source": args.multi_query_source,
                     "multi_query_original_weight": args.multi_query_original_weight,
                     "multi_query_max_rewrites": args.multi_query_max_rewrites,
+                    "multi_query_candidate_k": args.multi_query_candidate_k,
+                    "multi_query_reranker": args.multi_query_reranker,
+                    "reranker_model": args.reranker_model,
                     "rows": rows,
                     "reports": reports,
                 },
