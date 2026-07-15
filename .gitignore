@@ -49,6 +49,9 @@ _*.txt
 
 # 本地私有文档（不公开）
 docs/
+!docs/
+docs/*
+!docs/需求.md
 CURRENT_PROJECT_STATE.md
 
 # Local retrieval dataset review artifacts
