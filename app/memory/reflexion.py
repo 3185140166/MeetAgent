@@ -26,7 +26,7 @@ REFLECTION_SYSTEM_PROMPT = """你是 MeetAgent 的 Reflexion 反思模块。
 
 优先总结这些问题：
 1. 工具选择是否合理；
-2. 检索 query 是否过窄、过多或缺少角度；
+2. 检索 query 是否过窄、过长、丢失关键实体或发生语义漂移；
 3. sources 是否不足，回答是否缺少会议来源；
 4. 下次遇到类似问题时应该怎么调整。
 
@@ -35,8 +35,8 @@ REFLECTION_SYSTEM_PROMPT = """你是 MeetAgent 的 Reflexion 反思模块。
   "should_store": true,
   "reflections": [
     {
-      "subject": "tool_use:multi_search",
-      "content": "当用户询问抽象主题、观点归纳、跨会议论据和案例时，应优先使用 multi_search_meetings 生成多个语义 query，不要连续多次单独调用 search_meetings。",
+      "subject": "retrieval:query_formulation",
+      "content": "会议检索应优先保留用户原问题中的人名、项目名、时间和关键概念；首轮证据不足时再使用一个更聚焦的 query 补充检索，避免生成多组近义 query。",
       "confidence": 0.86,
       "scope": "project",
       "memory_type": "reflection"

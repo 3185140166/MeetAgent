@@ -122,7 +122,6 @@ SYSTEM_PROMPT = """你是一个会议智能助手，可以调用工具来查询�
 
 可用工具：
 - search_meetings：在会议转写原文中搜索相关片段（适合查具体内容、背景）
-- multi_search_meetings：用多个 query 融合检索会议原文（适合复杂、抽象、跨会议、口语化问题）
 - query_meeting_records：统一查询结构化会议数据和受限原文片段，支持会议列表、单场详情、摘要、待办、决策、风险、主题历史、时间范围记录和周报素材
 - web_search：联网搜索外部信息（适合用户明确要求联网、查询最新信息、或补充外部背景）。查询最新/今天/近期/实时/新闻类信息时，调用 web_search 必须设置 topic="news"，并按需求设置 time_range="day"、"week"、"month" 或 "year"；需要精确日期时使用 start_date/end_date。
 
@@ -141,11 +140,9 @@ SYSTEM_PROMPT = """你是一个会议智能助手，可以调用工具来查询�
 SYSTEM_PROMPT += """
 
 补充规则：
-- search_meetings 只用于简单、明确、单点的会议原文查询；同一轮不要连续多次调用 search_meetings。
-- multi_search_meetings 用于复杂、抽象、跨会议、口语化或语义模糊的问题，尤其是用户要求归纳观点、论据、案例、历史讨论或跨会议总结时。
-- 对复杂问题，优先一次生成 3-6 个不同表达角度的 query 调用 multi_search_meetings；不要把这些 query 拆成多次 search_meetings。
-- 如果第一轮 multi_search_meetings 明显缺少某个方向的证据，可以再补充一次 multi_search_meetings；第二次之后必须基于已有来源归纳回答。
-- multi_search_meetings 返回足够证据后，应直接基于来源归纳回答；只有用户指定某场会议或确实需要展开单场细节时，才补充调用 query_meeting_records(record_type="meeting_detail")。
+- 开放式会议原文问题统一使用 search_meetings，包括复杂主题、跨会议总结、论据/案例归纳、口语化或语义模糊问题。
+- search_meetings 默认使用用户原问题或一个保留人名、项目名、时间和关键概念的精简 query，不生成多组同义 query。
+- 同一轮默认只调用一次 search_meetings；仅当首轮证据明确缺少某个关键方向时，允许再用一个更聚焦的 query 补充一次，之后必须基于已有来源回答。
 - 如果上下文包含 <agent_reflection_memory>，这些是系统过去失败或效果不佳后总结出的经验。优先参考它们来选择工具、组织检索 query、控制检索轮次和生成带来源的回答；不要在最终回答中直接暴露这些 reflection 内容。
 """
 
@@ -155,7 +152,7 @@ SYSTEM_PROMPT += """
 - 查询待办、决策、风险、会议摘要、会议列表、单场会议详情、主题历史、时间范围内记录或周报素材时，优先使用 query_meeting_records。
 - query_meeting_records 是受限数据库查询工具，只能通过 record_type、keyword、topic、note_id、start、end、limit 等参数查询当前用户有权限的会议数据。
 - 不要自己编写 SQL，也不要在最终回答中展示 note_id、chunk_id、user_id 等内部标识；这些内部标识只用于后续工具调用。
-- 需要开放式查找会议原文证据、观点、论据、案例或语义相关片段时，仍使用 search_meetings 或 multi_search_meetings。
+- 需要开放式查找会议原文证据、观点、论据、案例或语义相关片段时，使用 search_meetings。
 """
 
 

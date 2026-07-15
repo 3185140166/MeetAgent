@@ -128,10 +128,6 @@ const TOOL_META = {
     title: '检索会议原文',
     description: '从转写片段中查找相关讨论',
   },
-  multi_search_meetings: {
-    title: '多角度检索会议原文',
-    description: '用多个语义 query 融合召回相关讨论',
-  },
   query_meeting_records: {
     title: '查询会议记录',
     description: '读取会议列表、详情、摘要、待办、决策、风险、主题历史或周报素材',
@@ -183,12 +179,6 @@ function toolArgumentSummary(toolCall) {
     case 'search_meetings':
     case 'web_search':
       return compactValue(args.query) ? `查询：${compactValue(args.query)}` : ''
-    case 'multi_search_meetings': {
-      const queries = Array.isArray(args.queries) ? args.queries.filter(Boolean) : []
-      const text = queries.slice(0, 3).join('；')
-      const suffix = queries.length > 3 ? ` 等 ${queries.length} 个查询` : ''
-      return text ? `查询：${compactValue(text + suffix)}` : ''
-    }
     case 'query_meeting_records': {
       const parts = []
       if (args.record_type) parts.push(`类型：${args.record_type}`)

@@ -2,7 +2,7 @@
 
 这个目录用于独立验证和优化 MeetAgent 中的算法模块，不直接修改线上 Agent、前端或数据库写入逻辑。
 
-当前第一版聚焦会议原文检索评测。目标是把“感觉召回更好”变成可量化指标，便于比较 BM25、Hybrid RRF、Multi-query RRF 等方案。
+当前第一版聚焦会议原文检索评测。目标是把“感觉召回更好”变成可量化指标，便于比较 BM25、Dense、LLM Sparse BM25 和 Hybrid RRF 等单 query 方案。
 
 ## 目录结构
 
@@ -19,11 +19,11 @@ algorithm_lab/
 ## 当前支持的检索基线
 
 - `bm25`：复用 `app.search.bm25.search`
+- `llm_sparse_bm25`：使用 LLM 抽取稀疏检索词后执行 BM25
+- `dense`：复用本地 embedding 与 Chroma 向量检索，需要向量索引可用
 - `hybrid_rrf`：复用 `app.search.hybrid.search`，需要向量索引可用
-- `multi_query_bm25`：多个 query 分别 BM25 扩召回，RRF 生成候选池，再用原问题 CrossEncoder 重排
-- `multi_query_hybrid`：多个 query 分别 Hybrid 扩召回，RRF 生成候选池，再用原问题 CrossEncoder 重排，需要向量索引可用
 
-如果向量索引或 embedding 环境不可用，`hybrid_rrf` 和 `multi_query_hybrid` 会失败；这属于实验环境问题，不影响主业务。
+如果向量索引或 embedding 环境不可用，`dense` 和 `hybrid_rrf` 会失败；这属于实验环境问题，不影响主业务。
 
 ## 评测数据格式
 
@@ -34,7 +34,6 @@ JSONL，每行一个样本：
   "id": "retrieval_001",
   "user_id": "1006734045",
   "question": "2025年12月22日 11:55 这场会议主要讲了什么？",
-  "queries": ["身份定义 经典认同六句话", "2025年12月22日 11:55 身份定义"],
   "relevant_note_ids": ["可选：命中的 note_id"],
   "relevant_chunk_ids": ["可选：命中的 chunk_id"],
   "relevant_keywords": ["身份定义", "经典认同六句话"]
@@ -76,26 +75,14 @@ python -m algorithm_lab.runners.run_retrieval_eval \
   --top-k 8
 ```
 
-多 query：
-
-```bash
-python -m algorithm_lab.runners.run_retrieval_eval \
-  --dataset algorithm_lab/datasets/meeting_retrieval_eval.example.jsonl \
-  --baseline multi_query_bm25 \
-  --multi-query-candidate-k 30 \
-  --multi-query-reranker cross_encoder \
-  --reranker-model models/BAAI/bge-reranker-base \
-  --top-k 8
-```
-
 输出 JSON 报告：
 
 ```bash
 python -m algorithm_lab.runners.run_retrieval_eval \
   --dataset algorithm_lab/datasets/meeting_retrieval_eval.example.jsonl \
-  --baseline multi_query_bm25 \
+  --baseline hybrid_rrf \
   --top-k 8 \
-  --output algorithm_lab/reports/retrieval_multi_query_bm25.json
+  --output algorithm_lab/reports/retrieval_hybrid_rrf.json
 ```
 
 一次比较多个 baseline：
@@ -103,7 +90,7 @@ python -m algorithm_lab.runners.run_retrieval_eval \
 ```bash
 python -m algorithm_lab.runners.compare_retrieval_baselines \
   --dataset algorithm_lab/datasets/meeting_retrieval_eval.example.jsonl \
-  --baselines bm25 multi_query_bm25 \
+  --baselines bm25 llm_sparse_bm25 dense hybrid_rrf \
   --top-k 8
 ```
 
@@ -118,7 +105,6 @@ python -m algorithm_lab.runners.compare_retrieval_baselines \
 ## 后续扩展方向
 
 1. 增加向量模型对比：BGE、M3E、Qwen embedding、本地私有 embedding。
-2. 对比不同 reranker：BGE base/large、其他 CrossEncoder，以及候选池 20/30/50 的效果。
-3. 增加 query 改写策略：人工 query、LLM query、多粒度 query、时间约束 query。
-4. 增加工具选择评测：从 `agent_eval_samples` 标注 expected tools。
-5. 增加记忆评测：验证 preference/reflection 是否该召回时召回、不该召回时过滤。
+2. 增加单 query 候选扩召回与 reranker：BGE base/large、其他 CrossEncoder，以及候选池 20/30/50 的效果。
+3. 增加工具选择评测：从 `agent_eval_samples` 标注 expected tools。
+4. 增加记忆评测：验证 preference/reflection 是否该召回时召回、不该召回时过滤。

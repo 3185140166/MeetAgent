@@ -5,8 +5,7 @@ MeetAgent 是一个面向本地会议数据的可信会议问答系统。它将�
 ## 核心能力
 
 - 会议数据导入：将会议 JSON 导入本地 SQLite，会议原文切分为 chunks，并建立 FTS 检索索引。
-- 会议原文问答：基于 `search_meetings` 和 `multi_search_meetings` 检索会议片段，回答时附带来源。
-- 多角度检索：复杂、抽象、跨会议、口语化问题优先使用 `multi_search_meetings`，在工具内部完成多 query 召回、去重和融合排序。
+- 会议原文问答：基于 `search_meetings` 的单 query 混合检索查找会议片段，回答时附带来源。
 - 结构化会议查询：支持待办、决策、风险、会议摘要、会议详情、时间范围检索和主题历史追踪。
 - Agent ReAct 循环：大模型自动选择工具、读取工具结果、继续检索或生成最终回答。
 - SSE 流式输出：前端实时展示 token、工具执行步骤和最终答案。
@@ -309,8 +308,7 @@ GET /admin/overview
 
 | 工具 | 作用 |
 | --- | --- |
-| `search_meetings` | 单 query 检索会议原文，适合具体、明确、单点问题 |
-| `multi_search_meetings` | 多 query 融合检索，适合复杂、抽象、跨会议、口语化问题 |
+| `search_meetings` | 单 query 混合检索会议原文，支持具体事实、复杂主题和跨会议证据查询 |
 | `get_action_items` | 查询结构化待办 |
 | `get_decisions` | 查询结构化决策 |
 | `get_risks` | 查询结构化风险 |
