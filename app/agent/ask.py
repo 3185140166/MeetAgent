@@ -23,8 +23,8 @@ def main():
         print(f"用户：{user_id}")
     print()
 
-    from app.agent.loop import run_agent
-    result = asyncio.run(run_agent(question, user_id=user_id))
+    from app.agent.dispatch import run_agent_auto
+    result = asyncio.run(run_agent_auto(question, user_id=user_id))
 
     if result["tool_calls_log"]:
         print("── 工具调用过程 ──")

@@ -8,7 +8,7 @@ MeetAgent 是一个面向本地会议数据的可信会议问答系统。它将�
 - 会议原文问答：基于 `search_meetings` 的单 query 混合检索查找会议片段，回答时附带来源。
 - 结构化会议查询：支持待办、决策、风险、会议摘要、会议详情、时间范围检索和主题历史追踪。
 - Agent ReAct 循环：大模型自动选择工具、读取工具结果、继续检索或生成最终回答。
-- SSE 流式输出：前端实时展示 token、工具执行步骤和最终答案。
+- SSE 输出：ReAct 路径实时展示 token 与工具步骤；STRIDE-lite 实时发送工具事件，最终答案在非流式 LLM 完成后分块发送。
 - 引用来源管理：来源按 chunk/note/quote 去重，前端默认展示少量来源，可展开查看全部。
 - Session Memory：长会话自动压缩为摘要，保留最近消息，降低上下文膨胀。
 - Long-term Memory：长期记忆收敛为 `user_profile` 和 `reflection` 两类，避免把会议事实复制成第二知识库。
@@ -18,7 +18,7 @@ MeetAgent 是一个面向本地会议数据的可信会议问答系统。它将�
 ## 技术栈
 
 - 后端：FastAPI、SQLite、FTS5、SSE
-- 前端：React/Vite
+- 前端：Vue 3/Vite
 - Agent：ReAct + function calling/tool calling
 - 检索：BM25/FTS，可选 ChromaDB + embedding 混合检索
 - 大模型接口：OpenAI Chat Completions 兼容接口，通过 `.env` 配置
@@ -101,7 +101,7 @@ success_pattern:memory_design
 success_pattern:debugging
 ```
 
-问答前会召回 `user_profile` 和相关 `reflection`，注入到 Agent 上下文中；问答结束后，后台 stop hook 会更新 session summary、user profile、系统反思和用户反馈反思。
+启用 `MEMORY_RETRIEVAL_ENABLED` 时，ReAct 问答前会召回 `user_profile` 和相关 `reflection` 并注入上下文；STRIDE-lite 不把长期记忆当成会议事实证据。问答结束后，两条路径都会复用后台 stop hook 更新 session summary、user profile、系统反思和用户反馈反思。
 
 ## 训练闭环
 
@@ -199,11 +199,29 @@ APIFUSION_MODEL=gpt-5.5
 DB_PATH=data/meetagent.db
 TOP_K=8
 
+EMBED_LOCAL_MODEL=models/BAAI/bge-small-zh-v1.5
+EMBED_DIM=512
+EMBED_MAX_SEQ_LENGTH=512
+CHUNK_TARGET_TOKENS=384
+CHUNK_SIZE_TOKENS=448
+CHUNK_OVERLAP_TOKENS=64
+CHUNKING_VERSION=v2
+CHUNK_TOKENIZER_MODEL=models/BAAI/bge-small-zh-v1.5
+CHROMA_PATH=data/chroma
+CHROMA_COLLECTION=meet_chunks
+
 ENABLE_HYBRID_SEARCH=false
 
-MEMORY_EXTRACTION_ENABLED=true
-MEMORY_RETRIEVAL_ENABLED=true
+MEMORY_EXTRACTION_ENABLED=false
+MEMORY_RETRIEVAL_ENABLED=false
 REFLEXION_ENABLED=true
+
+# 依赖式会议多跳问答：真实 Pilot 验收前保持关闭
+MULTIHOP_ENABLED=false
+MULTIHOP_MAX_STEPS=4
+MULTIHOP_MAX_RETRIEVALS=3
+MULTIHOP_MAX_RETRIES=1
+MULTIHOP_ROUTE_MIN_CONFIDENCE=0.75
 
 TAVILY_API_KEY=your_tavily_key_here
 ```
@@ -249,6 +267,21 @@ python scripts/build_index.py --user-id <user_id> --batch-size 64
 ```text
 data/chroma/
 ```
+
+这里的 `EMBED_DIM=512` 是向量维度；`EMBED_MAX_SEQ_LENGTH=512` 才是模型输入 token 上限，两者不是同一个概念。
+
+`build_index.py` 适用于首次空库构建或 chunk 不变时的增量 upsert。修改分块参数或 embedding 模型后，不要直接对旧 Chroma 执行 upsert，否则可能残留 orphan IDs。Linux/macOS 下先预演，再执行带备份的全量重建：
+
+```bash
+python scripts/rebuild_retrieval_stores.py --data-dir test_meetingdata --dry-run
+python scripts/rebuild_retrieval_stores.py --data-dir test_meetingdata --batch-size 128 --yes
+```
+
+正式重建前必须停止全部 MeetAgent 后端进程，完成后重新启动。API 服务和重建脚本共享跨进程 maintenance lock：检测到仍在运行的服务时脚本会拒绝切换，重建期间 API 也不能启动，避免 Linux 下旧 inode 与新 live 库形成 split-brain。
+
+脚本会在 `data/backups/rebuild_<timestamp>/` 保存 SQLite、旧 Chroma、记忆/结构化知识、Agent operational state 清单和重建 manifest；只有 staged SQLite/FTS/Chroma 全量校验通过后才切换 live。
+
+分块版本变化后，旧 `relevant_chunk_ids` 不能直接用于新库指标；v2 映射、人工复核和 corpus fingerprint 要求见 [`algorithm_lab/datasets/README.md`](algorithm_lab/datasets/README.md)。
 
 ## 启动服务
 
@@ -309,22 +342,20 @@ GET /admin/overview
 | 工具 | 作用 |
 | --- | --- |
 | `search_meetings` | 单 query 混合检索会议原文，支持具体事实、复杂主题和跨会议证据查询 |
-| `get_action_items` | 查询结构化待办 |
-| `get_decisions` | 查询结构化决策 |
-| `get_risks` | 查询结构化风险 |
-| `get_meeting_summary` | 获取单场会议摘要 |
-| `list_meetings` | 列出会议清单 |
-| `get_meeting_detail` | 获取单场会议详情、结构化信息和部分原文 |
-| `search_by_time_range` | 按时间范围搜索会议内容 |
-| `get_topic_history` | 追踪某个主题、项目、客户或问题的历史讨论 |
-| `generate_weekly_report` | 生成周报素材 |
+| `query_meeting_records` | 统一查询会议列表/详情、摘要、待办、决策、风险、时间范围、主题历史和周报素材 |
 | `web_search` | 使用 Tavily 搜索外部信息 |
+
+## STRIDE-lite 会议多跳问答
+
+项目已接入一个默认关闭的 STRIDE-inspired 轻量执行器，只处理“后一检索依赖前一检索事实”的跨会议问题。Plan 包含 2～3 个依赖式检索节点，每个节点使用单 Query；实际调用受失败与预算影响，最多 3 次。执行器还包含 Scope、Source.quote 绑定、确定性预算和证据不足模板；普通、单跳、Web 与工作产物请求仍走现有 ReAct。
+
+当前代码和自动化测试完成不等于效果已经提升。启用 `MULTIHOP_ENABLED` 前，仍需完成认证身份绑定、v2 多跳 Pilot、准确率/来源忠实度/延迟对比和时间冲突检查。设计与实现边界见 [`docs/STRIDE_meeting_QA_agent_design.md`](docs/STRIDE_meeting_QA_agent_design.md)，历史实测见 [`docs/迭代记录.md`](docs/迭代记录.md)。
 
 ## 项目结构
 
 ```text
 app/
-  agent/          Agent 循环、工具、校验、任务
+  agent/          Dispatch、ReAct、多跳执行器、工具、校验、任务
   memory/         user_profile、reflection、feedback reflection
   extract/        会议结构化抽取
   embed/          向量索引

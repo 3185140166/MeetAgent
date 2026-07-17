@@ -23,27 +23,47 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
-from app.storage.db import get_connection
+from app.config import CHUNKING_VERSION
+from app.storage.db import ensure_schema_migrations, get_connection
+from app.storage.maintenance import rebuild_maintenance_window
 from app.embed.encoder import embed
-from app.embed.vector_store import upsert_batch, count
+from app.embed.vector_store import count, upsert_batch, validate_existing_index_scope
 
 
 def build(user_id: str = None, batch_size: int = 128):
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
     conn = get_connection()
+    try:
+        ensure_schema_migrations(conn)
+        if user_id:
+            rows = conn.execute(
+                "SELECT chunk_id, note_id, user_id, text, chunking_version "
+                "FROM chunks WHERE user_id = ? ORDER BY chunk_id",
+                (user_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT chunk_id, note_id, user_id, text, chunking_version "
+                "FROM chunks ORDER BY chunk_id"
+            ).fetchall()
+    finally:
+        conn.close()
 
-    if user_id:
-        rows = conn.execute(
-            "SELECT chunk_id, note_id, user_id, text FROM chunks WHERE user_id = ? ORDER BY chunk_id",
-            (user_id,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT chunk_id, note_id, user_id, text FROM chunks ORDER BY chunk_id"
-        ).fetchall()
-    conn.close()
+    versions = {row["chunking_version"] for row in rows}
+    if versions and versions != {CHUNKING_VERSION}:
+        raise ValueError(
+            f"SQLite chunks use versions {sorted(map(str, versions))}, but the runtime "
+            f"expects {CHUNKING_VERSION!r}; run rebuild_retrieval_stores.py instead"
+        )
+
+    existing = validate_existing_index_scope(
+        [row["chunk_id"] for row in rows],
+        user_id=user_id,
+    )
 
     total = len(rows)
-    print(f"待编码 chunks: {total}  批大小: {batch_size}\n")
+    print(f"待编码 chunks: {total}  已有兼容向量: {existing}  批大小: {batch_size}\n")
 
     t0 = time.time()
     for start in range(0, total, batch_size):
@@ -56,6 +76,7 @@ def build(user_id: str = None, batch_size: int = 128):
             user_ids=[r["user_id"] for r in batch],
             texts=texts,
             embeddings=embeddings,
+            chunking_versions=[r["chunking_version"] for r in batch],
         )
         done = min(start + batch_size, total)
         elapsed = time.time() - t0
@@ -72,4 +93,5 @@ if __name__ == "__main__":
     parser.add_argument("--user-id", type=str, default=None, help="只对指定用户建索引")
     parser.add_argument("--batch-size", type=int, default=128, help="每批编码数量（默认 128）")
     args = parser.parse_args()
-    build(args.user_id, args.batch_size)
+    with rebuild_maintenance_window():
+        build(args.user_id, args.batch_size)

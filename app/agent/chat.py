@@ -13,7 +13,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
 def main():
     user_id = sys.argv[1] if len(sys.argv) > 1 else None
-    from app.agent.loop import run_agent
+    from app.agent.dispatch import run_agent_auto
 
     print("=" * 50)
     print("MeetAgent 多轮对话")
@@ -40,7 +40,7 @@ def main():
             print("（对话历史已清空）")
             continue
 
-        result = asyncio.run(run_agent(question, user_id=user_id, history=history))
+        result = asyncio.run(run_agent_auto(question, user_id=user_id, history=history))
         history = result["history"]
 
         if result["tool_calls_log"]:

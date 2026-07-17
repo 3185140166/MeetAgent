@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS chunks (
   text TEXT NOT NULL,
   search_text TEXT NOT NULL,
   char_count INTEGER,
+  token_count INTEGER,
+  char_start INTEGER,
+  char_end INTEGER,
+  chunking_version TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(note_id) REFERENCES meetings(note_id)
 );
@@ -213,6 +217,7 @@ CREATE TABLE IF NOT EXISTS agent_eval_samples (
   draft_answer TEXT,
   final_answer TEXT,
   verification TEXT,
+  execution_trace TEXT,
   passed INTEGER DEFAULT 0,
   sample_type TEXT,
   quality_score REAL DEFAULT 0,

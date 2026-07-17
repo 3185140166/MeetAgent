@@ -8,8 +8,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.qa.service import ask
-from app.agent.loop import run_agent, run_agent_stream
+from app.agent.dispatch import run_agent_auto, run_agent_stream_auto
 from app.storage.db import get_connection, init_db
+from app.storage.maintenance import (
+    acquire_service_runtime_lock,
+    release_service_runtime_lock,
+)
 
 app = FastAPI(title="MeetAgent", description="会议智能问答系统")
 
@@ -24,15 +28,23 @@ app.add_middleware(
 
 @app.on_event("startup")
 def startup():
-    init_db()
-    from app.agent.task_worker import start_worker
-    start_worker()
+    acquire_service_runtime_lock()
+    try:
+        init_db()
+        from app.agent.task_worker import start_worker
+        start_worker()
+    except Exception:
+        release_service_runtime_lock()
+        raise
 
 
 @app.on_event("shutdown")
 async def shutdown():
     from app.agent.task_worker import stop_worker
-    await stop_worker()
+    try:
+        await stop_worker()
+    finally:
+        release_service_runtime_lock()
 
 
 # ---------- 请求 / 响应模型 ----------
@@ -72,6 +84,8 @@ class ToolCallItem(BaseModel):
     result_preview: str
     failed: bool = False
     status: str = "done"
+    step_id: Optional[str] = None
+    sources: list[dict] = []
 
 
 class AgentResponse(BaseModel):
@@ -79,6 +93,8 @@ class AgentResponse(BaseModel):
     tool_calls_log: list[ToolCallItem]
     sources: list[dict] = []
     verification: Optional[dict] = None
+    execution_mode: str = "react"
+    execution_trace: Optional[dict] = None
     session_id: str
 
 
@@ -214,6 +230,7 @@ def _record_agent_eval_sample(
     sources: list,
     verification: Optional[dict],
     draft_answer: Optional[str] = None,
+    execution_trace: Optional[dict] = None,
 ) -> None:
     """Persist eval/training sample. Failures must not break chat."""
     try:
@@ -227,6 +244,7 @@ def _record_agent_eval_sample(
             draft_answer=draft_answer or answer,
             final_answer=answer,
             verification=verification or {},
+            execution_trace=execution_trace or {},
         )
     except Exception:
         pass
@@ -241,9 +259,10 @@ async def agent_qa(req: AgentRequest):
     session_id, history = sess.get_or_create_compacted(req.session_id, req.user_id)
     memory_context = build_memory_message(req.question, req.user_id)
     max_turns = _clamp_max_turns(req.max_turns)
-    result = await run_agent(
+    result = await run_agent_auto(
         req.question,
         user_id=req.user_id,
+        session_id=session_id,
         history=history,
         memory_context=memory_context,
         max_turns=max_turns,
@@ -264,6 +283,7 @@ async def agent_qa(req: AgentRequest):
         sources=result.get("sources", []),
         verification=result.get("verification"),
         draft_answer=result.get("draft_answer"),
+        execution_trace=result.get("execution_trace"),
     )
     _schedule_memory_stop_hooks(
         session_id=session_id,
@@ -280,6 +300,8 @@ async def agent_qa(req: AgentRequest):
         "tool_calls_log": result["tool_calls_log"],
         "sources": result.get("sources", []),
         "verification": result.get("verification"),
+        "execution_mode": result.get("execution_mode", "react"),
+        "execution_trace": result.get("execution_trace"),
         "session_id": session_id,
     }
 
@@ -321,11 +343,13 @@ async def agent_qa_stream(req: AgentRequest):
         tool_calls_log: list = []
         sources: list = []
         verification: Optional[dict] = None
+        execution_trace: Optional[dict] = None
 
         try:
-            async for event in run_agent_stream(
+            async for event in run_agent_stream_auto(
                 req.question,
                 user_id=req.user_id,
+                session_id=session_id,
                 history=history,
                 memory_context=memory_context,
                 max_turns=max_turns,
@@ -336,6 +360,7 @@ async def agent_qa_stream(req: AgentRequest):
                     tool_calls_log = event.get("tool_calls_log", [])
                     sources = event.get("sources", [])
                     verification = event.get("verification")
+                    execution_trace = event.get("execution_trace")
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
@@ -359,6 +384,7 @@ async def agent_qa_stream(req: AgentRequest):
                 sources=sources,
                 verification=verification,
                 draft_answer=answer,
+                execution_trace=execution_trace,
             )
             _schedule_memory_stop_hooks(
                 session_id=session_id,
@@ -554,10 +580,23 @@ def get_vector_stats():
 
 @app.get("/config/status")
 def get_config_status():
-    from app.config import APIFUSION_API_KEY, TAVILY_API_KEY
+    from app.config import (
+        APIFUSION_API_KEY,
+        MULTIHOP_ENABLED,
+        MULTIHOP_MAX_RETRIEVALS,
+        MULTIHOP_MAX_RETRIES,
+        MULTIHOP_MAX_STEPS,
+        TAVILY_API_KEY,
+    )
     return {
         "llm_configured": bool(APIFUSION_API_KEY),
         "web_search_configured": bool(TAVILY_API_KEY),
+        "multihop_enabled": MULTIHOP_ENABLED,
+        "multihop_budget": {
+            "max_steps": MULTIHOP_MAX_STEPS,
+            "max_retrievals": MULTIHOP_MAX_RETRIEVALS,
+            "max_retries": MULTIHOP_MAX_RETRIES,
+        },
     }
 
 

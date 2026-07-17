@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from algorithm_lab.baselines.retrieval import BASELINES
-from algorithm_lab.runners.run_retrieval_eval import load_jsonl, run_eval
+from algorithm_lab.runners.run_retrieval_eval import load_jsonl, run_eval, validate_chunk_labels
 
 
 def _format_float(value: float) -> str:
@@ -38,6 +38,7 @@ def main() -> None:
     args = parser.parse_args()
 
     dataset = load_jsonl(Path(args.dataset))
+    label_validation = validate_chunk_labels(dataset)
     reports = [
         run_eval(
             dataset,
@@ -79,6 +80,7 @@ def main() -> None:
                 {
                     "top_k": args.top_k,
                     "user_scope": args.user_scope,
+                    "label_validation": label_validation,
                     "rows": rows,
                     "reports": reports,
                 },

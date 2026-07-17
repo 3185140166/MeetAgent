@@ -104,6 +104,7 @@ def create_eval_sample(
     draft_answer: str,
     final_answer: str,
     verification: Optional[dict],
+    execution_trace: Optional[dict] = None,
 ) -> dict:
     verification = verification or {}
     tool_trace = _tool_trace(tool_calls_log)
@@ -123,10 +124,10 @@ def create_eval_sample(
         """
         INSERT INTO agent_eval_samples (
           sample_id, session_id, user_id, question, tool_trace, tool_results,
-          sources, draft_answer, final_answer, verification, passed,
-          sample_type, quality_score, review_status
+          sources, draft_answer, final_answer, verification, execution_trace,
+          passed, sample_type, quality_score, review_status
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             sample_id,
@@ -139,6 +140,7 @@ def create_eval_sample(
             draft_answer,
             final_answer,
             _json(verification),
+            _json(execution_trace or {}),
             passed,
             sample_type,
             quality_score,
@@ -203,6 +205,7 @@ def decode_eval_sample(row: dict) -> dict:
         ("tool_results", []),
         ("sources", []),
         ("verification", {}),
+        ("execution_trace", {}),
     ):
         row[field] = _safe_loads(row.get(field), fallback)
     return row
@@ -221,6 +224,7 @@ def to_training_record(row: dict, export_type: str) -> Optional[dict]:
                 {"tool": item["tool"], "arguments": item.get("arguments") or {}}
                 for item in row["tool_trace"]
             ],
+            "execution_trace": row.get("execution_trace") or {},
             "quality_score": row["quality_score"],
         }
     if export_type == SAMPLE_ANSWER_GENERATION:
@@ -230,6 +234,7 @@ def to_training_record(row: dict, export_type: str) -> Optional[dict]:
             "question": row["question"],
             "tool_results": row["tool_results"],
             "sources": row["sources"],
+            "execution_trace": row.get("execution_trace") or {},
             "answer": row["final_answer"],
             "quality_score": row["quality_score"],
         }

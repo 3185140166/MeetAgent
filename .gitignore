@@ -11,6 +11,8 @@ data/*.db
 
 # 向量索引（本地生成，不提交）
 data/chroma/
+data/backups/
+data/runtime_locks/
 
 # Agent Memory 运行时产物（本地生成，不提交）
 data/memory/
@@ -52,7 +54,12 @@ docs/
 !docs/
 docs/*
 !docs/需求.md
+!docs/迭代记录.md
+!docs/current_runtime_flow.md
+!docs/STRIDE_meeting_QA_agent_design.md
 CURRENT_PROJECT_STATE.md
 
 # Local retrieval dataset review artifacts
 algorithm_lab/datasets/data/
+
+STRIDE/

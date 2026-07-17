@@ -4,13 +4,147 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import sqlite3
 from pathlib import Path
 
 from algorithm_lab.baselines.retrieval import BASELINES
 from algorithm_lab.metrics.retrieval_metrics import aggregate_metrics, evaluate_retrieval
+from app.storage.db import get_connection
 
 UserFilter = str | list[str] | None
+
+
+def compute_corpus_chunk_text_sha256(conn: sqlite3.Connection) -> str:
+    """Fingerprint the ordered chunk corpus that retrieval labels refer to."""
+    digest = hashlib.sha256()
+    rows = conn.execute(
+        """
+        SELECT chunk_id, note_id, COALESCE(user_id, ''), chunk_index, text,
+               token_count, char_start, char_end, chunking_version
+        FROM chunks ORDER BY chunk_id
+        """
+    )
+    for row in rows:
+        payload = list(row)
+        digest.update(
+            json.dumps(
+                payload,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        )
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def validate_chunk_labels(
+    dataset: list[dict],
+    *,
+    conn: sqlite3.Connection | None = None,
+) -> dict:
+    """Fail fast when a dataset's gold chunk IDs do not exist in the live corpus."""
+    labels: set[str] = set()
+    labeled_sample_count = 0
+    declared_fingerprints: set[str] = set()
+    for row_number, sample in enumerate(dataset, 1):
+        if not isinstance(sample, dict):
+            raise ValueError(f"dataset row {row_number} must be a JSON object")
+
+        raw_labels = sample.get("relevant_chunk_ids")
+        if raw_labels is None:
+            continue
+        if not isinstance(raw_labels, list):
+            raise ValueError(
+                f"dataset row {row_number} relevant_chunk_ids must be a JSON array"
+            )
+        if raw_labels:
+            labeled_sample_count += 1
+            declared = sample.get("corpus_chunk_text_sha256")
+            if isinstance(declared, str) and declared.strip():
+                declared_fingerprints.add(declared.strip())
+
+        for label_index, chunk_id in enumerate(raw_labels):
+            if not isinstance(chunk_id, str) or not chunk_id.strip():
+                raise ValueError(
+                    f"dataset row {row_number} relevant_chunk_ids[{label_index}] "
+                    "must be a non-empty string"
+                )
+            if chunk_id != chunk_id.strip():
+                raise ValueError(
+                    f"dataset row {row_number} relevant_chunk_ids[{label_index}] "
+                    "must not contain surrounding whitespace"
+                )
+            labels.add(chunk_id)
+
+    sorted_labels = sorted(labels)
+    if not sorted_labels:
+        return {
+            "sample_count": len(dataset),
+            "labeled_sample_count": 0,
+            "label_count": 0,
+            "found": 0,
+            "coverage": None,
+        }
+
+    owns_connection = conn is None
+    conn = conn or get_connection()
+    try:
+        found: set[str] = set()
+        for start in range(0, len(sorted_labels), 500):
+            batch = sorted_labels[start:start + 500]
+            placeholders = ", ".join("?" for _ in batch)
+            rows = conn.execute(
+                f"SELECT chunk_id FROM chunks WHERE chunk_id IN ({placeholders})",
+                batch,
+            ).fetchall()
+            found.update(str(row[0]) for row in rows)
+        versions = sorted({
+            str(row[0])
+            for row in conn.execute(
+                "SELECT DISTINCT chunking_version FROM chunks WHERE chunking_version IS NOT NULL"
+            ).fetchall()
+        })
+        corpus_fingerprint = compute_corpus_chunk_text_sha256(conn)
+    finally:
+        if owns_connection:
+            conn.close()
+
+    missing = sorted(labels - found)
+    result = {
+        "sample_count": len(dataset),
+        "labeled_sample_count": labeled_sample_count,
+        "label_count": len(sorted_labels),
+        "found": len(found),
+        "coverage": len(found) / len(sorted_labels),
+        "corpus_chunking_versions": versions,
+    }
+    if missing:
+        raise ValueError(
+            "evaluation dataset is incompatible with the current chunk corpus: "
+            f"found {len(found)}/{len(sorted_labels)} unique relevant_chunk_ids; "
+            f"current chunking versions={versions}; missing examples={missing[:5]}. "
+            "Remap/review the gold labels before running retrieval metrics."
+        )
+    if len(declared_fingerprints) != 1 or any(
+        not str(sample.get("corpus_chunk_text_sha256") or "").strip()
+        for sample in dataset
+        if sample.get("relevant_chunk_ids")
+    ):
+        raise ValueError(
+            "every sample with relevant_chunk_ids must declare the same non-empty "
+            "corpus_chunk_text_sha256; add it after v2 label remapping/review"
+        )
+    declared_fingerprint = next(iter(declared_fingerprints))
+    if declared_fingerprint != corpus_fingerprint:
+        raise ValueError(
+            "evaluation corpus fingerprint mismatch: labels were reviewed against "
+            f"{declared_fingerprint}, current chunks are {corpus_fingerprint}. "
+            "Bump the chunking version and remap/review labels after corpus changes."
+        )
+    result["corpus_chunk_text_sha256"] = corpus_fingerprint
+    return result
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -108,12 +242,14 @@ def main() -> None:
     args = parser.parse_args()
 
     dataset = load_jsonl(Path(args.dataset))
+    label_validation = validate_chunk_labels(dataset)
     report = run_eval(
         dataset,
         baseline=args.baseline,
         top_k=args.top_k,
         user_scope=args.user_scope,
     )
+    report["label_validation"] = label_validation
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:

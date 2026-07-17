@@ -4,6 +4,14 @@ This directory stores algorithm experiment datasets for meeting retrieval.
 Use JSONL files for evaluation samples. Do not copy the full meeting corpus
 here by default; the source corpus lives in SQLite.
 
+> **Chunking compatibility:** `final_100`, `final_150`, and
+> `multi_evidence_final_50` currently contain chunking-v1 IDs and are historical
+> baselines only. The live corpus uses `note_id:v2:index`. Remap and manually
+> review these labels before evaluating v2. Evaluation runners now fail fast if
+> any `relevant_chunk_ids` are absent from the current SQLite corpus. A `.v2`
+> filename is only a naming convention; do not rename a v1 file without
+> remapping and reviewing its evidence labels.
+
 ## Dataset Shape
 
 Each retrieval sample is one user question plus labels:
@@ -15,7 +23,8 @@ Each retrieval sample is one user question plus labels:
   "question": "用户会问的问题",
   "queries": ["可选的检索 query"],
   "relevant_note_ids": ["source note_id"],
-  "relevant_chunk_ids": ["source note_id:00020"],
+  "relevant_chunk_ids": ["source note_id:v2:00020"],
+  "corpus_chunk_text_sha256": "all labeled rows use the same corpus fingerprint",
   "relevant_keywords": ["关键词"],
   "difficulty": "easy",
   "review_status": "needs_human_review",
@@ -39,6 +48,21 @@ Label strength, from strongest to weakest:
 Evaluation metrics are chunk-strict: `hit_rate`, `recall`, and `mrr` use
 `relevant_chunk_ids` only. `relevant_note_ids` are retained for inspection but
 do not count as metric hits.
+
+Every row with `relevant_chunk_ids` must also store the same
+`corpus_chunk_text_sha256`. Despite the legacy field name, this is a canonical
+chunk-corpus fingerprint: the runner hashes the ordered current corpus (IDs,
+users, text, offsets, token counts, and version) and rejects the dataset if the
+content changed while IDs stayed the same. After remapping and reviewing a v2
+dataset, print the current fingerprint with:
+
+```bash
+python -c "from app.storage.db import get_connection; from algorithm_lab.runners.run_retrieval_eval import compute_corpus_chunk_text_sha256; c=get_connection(); print(compute_corpus_chunk_text_sha256(c)); c.close()"
+```
+
+Copy that value into every labeled row only after review against that exact
+corpus snapshot. A chunking/code/source change must bump `CHUNKING_VERSION` and
+repeat label mapping/review.
 
 `relevant_chunk_ids` are labels, not the retrieval candidate pool. For this
 dataset, the intended candidate pool is all chunks belonging to the user IDs
@@ -106,7 +130,7 @@ After manual review, export a final dataset:
 ```bash
 python -m algorithm_lab.runners.export_reviewed_retrieval_dataset \
   --input algorithm_lab/datasets/meeting_retrieval_eval.review_work.jsonl \
-  --output algorithm_lab/datasets/meeting_retrieval_eval.final.jsonl
+  --output algorithm_lab/datasets/meeting_retrieval_eval.final.v2.jsonl
 ```
 
 By default this exports only:
@@ -122,7 +146,7 @@ fills the remaining slots from `auto_accepted` rows:
 ```bash
 python -m algorithm_lab.runners.export_reviewed_retrieval_dataset \
   --input algorithm_lab/datasets/meeting_retrieval_eval.review_work.jsonl \
-  --output algorithm_lab/datasets/meeting_retrieval_eval.final_100.jsonl \
+  --output algorithm_lab/datasets/meeting_retrieval_eval.final_100.v2.jsonl \
   --include-auto-accepted \
   --limit 100 \
   --difficulty-plan easy:30,medium:50,hard:20
@@ -164,14 +188,14 @@ After review, export the accepted rows to a final file, for example:
 ```bash
 python -m algorithm_lab.runners.export_reviewed_retrieval_dataset \
   --input algorithm_lab/datasets/meeting_retrieval_eval.multi_evidence_review_work.jsonl \
-  --output algorithm_lab/datasets/meeting_retrieval_eval.multi_evidence_final_50.jsonl
+  --output algorithm_lab/datasets/meeting_retrieval_eval.multi_evidence_final_50.v2.jsonl
 ```
 
-Evaluate it with the same runner:
+After exporting a reviewed v2-mapped file, evaluate it with the same runner:
 
 ```bash
 python -m algorithm_lab.runners.compare_retrieval_baselines \
-  --dataset algorithm_lab/datasets/meeting_retrieval_eval.multi_evidence_final_50.jsonl \
+  --dataset algorithm_lab/datasets/meeting_retrieval_eval.multi_evidence_final_50.v2.jsonl \
   --baselines bm25 llm_sparse_bm25 dense hybrid_rrf \
   --top-k 8 \
   --user-scope dataset
@@ -181,28 +205,28 @@ Formal high-confidence metrics should use the manually confirmed final file:
 
 ```bash
 python -m algorithm_lab.runners.run_retrieval_eval \
-  --dataset algorithm_lab/datasets/meeting_retrieval_eval.final.jsonl \
+  --dataset algorithm_lab/datasets/meeting_retrieval_eval.final.v2.jsonl \
   --baseline bm25 \
   --top-k 8 \
   --user-scope dataset
 ```
 
-For the 100-row working eval set:
+For a reviewed v2 mapping of the 100-row working eval set:
 
 ```bash
 python -m algorithm_lab.runners.run_retrieval_eval \
-  --dataset algorithm_lab/datasets/meeting_retrieval_eval.final_100.jsonl \
+  --dataset algorithm_lab/datasets/meeting_retrieval_eval.final_100.v2.jsonl \
   --baseline bm25 \
   --top-k 8 \
   --user-scope dataset \
-  --output algorithm_lab/reports/retrieval_bm25_final_100_dataset_scope.json
+  --output algorithm_lab/reports/retrieval_bm25_final_100_v2_dataset_scope.json
 ```
 
 Compare multiple baselines with the same corpus scope:
 
 ```bash
 python -m algorithm_lab.runners.compare_retrieval_baselines \
-  --dataset algorithm_lab/datasets/meeting_retrieval_eval.final_100.jsonl \
+  --dataset algorithm_lab/datasets/meeting_retrieval_eval.final_100.v2.jsonl \
   --baselines bm25 llm_sparse_bm25 dense hybrid_rrf \
   --top-k 8 \
   --user-scope dataset
@@ -245,7 +269,7 @@ Current useful companion files:
 - `meeting_retrieval_eval.auto_reviewed_140.jsonl`: model-reviewed and repaired questions.
 - `meeting_retrieval_eval.review_work.jsonl`: manual review working copy.
 - `meeting_retrieval_eval.final.jsonl`: finalized samples exported from manual review.
-- `meeting_retrieval_eval.final_100.jsonl`: optional 100-row set mixing `reviewed` and `auto_accepted`.
+- `meeting_retrieval_eval.final_100.jsonl`: chunking-v1 historical 100-row set; remap before v2 evaluation.
 - `meeting_retrieval_eval.multi_evidence_draft_50.jsonl`: draft questions requiring multiple chunks.
-- `meeting_retrieval_eval.multi_evidence_final_50.jsonl`: reviewed multi-evidence eval set.
+- `meeting_retrieval_eval.multi_evidence_final_50.jsonl`: chunking-v1 historical multi-evidence set; remap before v2 evaluation.
 - `meeting_retrieval_eval.llm_draft_140.meetings.json`: positive evidence meetings/chunks for inspection.

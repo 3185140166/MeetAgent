@@ -73,8 +73,9 @@ def import_file(
             conn.execute(
                 """
                 INSERT INTO chunks
-                  (chunk_id, note_id, user_id, chunk_index, speaker, text, search_text, char_count)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                  (chunk_id, note_id, user_id, chunk_index, speaker, text, search_text,
+                   char_count, token_count, char_start, char_end, chunking_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     chunk["chunk_id"],
@@ -85,6 +86,10 @@ def import_file(
                     chunk["text"],
                     chunk["search_text"],
                     chunk["char_count"],
+                    chunk["token_count"],
+                    chunk["char_start"],
+                    chunk["char_end"],
+                    chunk["chunking_version"],
                 ),
             )
             conn.execute(

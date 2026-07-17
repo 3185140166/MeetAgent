@@ -6,10 +6,15 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
+
+def _runtime_path(value: str) -> str:
+    path = Path(value)
+    return str(path if path.is_absolute() else (PROJECT_ROOT / path).resolve())
+
 APIFUSION_API_URL: str = os.environ.get("APIFUSION_API_URL", "https://apifusion.aispeech.com.cn/v1/chat/completions")
 APIFUSION_API_KEY: str = os.environ.get("APIFUSION_API_KEY", "")
 APIFUSION_MODEL: str = os.environ.get("APIFUSION_MODEL", "gpt-5.5")
-DB_PATH: str = os.environ.get("DB_PATH", "data/meetagent.db")
+DB_PATH: str = _runtime_path(os.environ.get("DB_PATH", "data/meetagent.db"))
 TOP_K: int = int(os.environ.get("TOP_K", "8"))
 ENABLE_HYBRID_SEARCH: bool = os.environ.get("ENABLE_HYBRID_SEARCH", "false").lower() in ("1", "true", "yes", "on")
 ENABLE_LLM_SPARSE_QUERY: bool = os.environ.get("ENABLE_LLM_SPARSE_QUERY", "false").lower() in ("1", "true", "yes", "on")
@@ -22,9 +27,21 @@ EXTRACT_CONCURRENCY: int = int(os.environ.get("EXTRACT_CONCURRENCY", "5"))
 # 第三阶段：向量检索
 EMBED_PROVIDER: str = os.environ.get("EMBED_PROVIDER", "local")          # local | dashscope
 EMBED_LOCAL_MODEL: str = os.environ.get("EMBED_LOCAL_MODEL", "BAAI/bge-small-zh-v1.5")
-EMBED_MODEL_DIR: str = os.environ.get("EMBED_MODEL_DIR", "models")       # 本地模型缓存目录
+EMBED_MODEL_DIR: str = _runtime_path(os.environ.get("EMBED_MODEL_DIR", "models"))
 EMBED_DIM: int = int(os.environ.get("EMBED_DIM", "512"))
 EMBED_MAX_SEQ_LENGTH: int = int(os.environ.get("EMBED_MAX_SEQ_LENGTH", "512"))
+CHUNK_TARGET_TOKENS: int = int(os.environ.get("CHUNK_TARGET_TOKENS", "384"))
+CHUNK_SIZE_TOKENS: int = int(os.environ.get("CHUNK_SIZE_TOKENS", "448"))
+CHUNK_OVERLAP_TOKENS: int = int(os.environ.get("CHUNK_OVERLAP_TOKENS", "64"))
+CHUNKING_VERSION: str = os.environ.get("CHUNKING_VERSION", "v2")
+CHUNK_TOKENIZER_MODEL: str = os.environ.get(
+    "CHUNK_TOKENIZER_MODEL",
+    EMBED_LOCAL_MODEL,
+)
+CHROMA_PATH: str = _runtime_path(
+    os.environ.get("CHROMA_PATH", str(Path(DB_PATH).parent / "chroma"))
+)
+CHROMA_COLLECTION: str = os.environ.get("CHROMA_COLLECTION", "meet_chunks")
 DASHSCOPE_BASE_URL: str = os.environ.get("DASHSCOPE_BASE_URL", "")
 DASHSCOPE_API_KEY: str = os.environ.get("DASHSCOPE_API_KEY", "")
 DASHSCOPE_EMBEDDING_MODEL: str = os.environ.get("DASHSCOPE_EMBEDDING_MODEL", "text-embedding-v4")
@@ -65,3 +82,13 @@ REFLEXION_RETRIEVAL_TOP_K: int = int(os.environ.get("REFLEXION_RETRIEVAL_TOP_K",
 # Trusted Agent verifier. Keep enabled by default for agent QA, but fail open if
 # the verifier model call has an error.
 AGENT_VERIFIER_ENABLED: bool = os.environ.get("AGENT_VERIFIER_ENABLED", "true").lower() in ("1", "true", "yes", "on")
+
+# STRIDE-lite：依赖感知的会议多跳问答。默认关闭，只有离线评测通过后才灰度启用。
+MULTIHOP_ENABLED: bool = os.environ.get("MULTIHOP_ENABLED", "false").lower() in ("1", "true", "yes", "on")
+MULTIHOP_MAX_STEPS: int = max(2, min(int(os.environ.get("MULTIHOP_MAX_STEPS", "4")), 4))
+MULTIHOP_MAX_RETRIEVALS: int = max(2, min(int(os.environ.get("MULTIHOP_MAX_RETRIEVALS", "3")), 3))
+MULTIHOP_MAX_RETRIES: int = max(0, min(int(os.environ.get("MULTIHOP_MAX_RETRIES", "1")), 1))
+MULTIHOP_ROUTE_MIN_CONFIDENCE: float = max(
+    0.0,
+    min(float(os.environ.get("MULTIHOP_ROUTE_MIN_CONFIDENCE", "0.75")), 1.0),
+)

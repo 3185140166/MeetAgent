@@ -324,6 +324,13 @@ def execute_tool(name: str, arguments: dict, user_id: Optional[str]) -> str:
 
 
 def execute_tool_structured(name: str, arguments: dict, user_id: Optional[str]) -> ToolResult:
+    if name in {"search_meetings", "query_meeting_records"} and not str(user_id or "").strip():
+        return ToolResult(
+            ok=False,
+            tool=name,
+            text_for_llm="缺少用户访问范围，不能查询会议数据。",
+            error="missing user scope",
+        )
     if name == "search_meetings":
         return _tool_search_meetings_structured(arguments.get("query", ""), user_id)
     if name == "query_meeting_records":

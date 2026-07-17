@@ -27,21 +27,21 @@ def _get_local_model():
             model_path = PROJECT_ROOT / model_path
         model_name_or_path = str(model_path) if model_path.exists() else EMBED_LOCAL_MODEL
         print(f"加载 Embedding 模型: {model_name_or_path}  缓存目录: {EMBED_MODEL_DIR}")
-        _local_model = SentenceTransformer(
+        model = SentenceTransformer(
             model_name_or_path,
             cache_folder=EMBED_MODEL_DIR,
             trust_remote_code=True,
         )
         if EMBED_MAX_SEQ_LENGTH > 0:
-            model_limit = int(getattr(_local_model, "max_seq_length", 0) or 0)
+            model_limit = int(getattr(model, "max_seq_length", 0) or 0)
             if model_limit and EMBED_MAX_SEQ_LENGTH > model_limit:
-                print(
+                raise ValueError(
                     f"EMBED_MAX_SEQ_LENGTH={EMBED_MAX_SEQ_LENGTH} exceeds model default "
-                    f"{model_limit}; using {model_limit}"
+                    f"{model_limit}; lower the configured limit before embedding"
                 )
-            else:
-                _local_model.max_seq_length = EMBED_MAX_SEQ_LENGTH
-                print(f"Embedding max_seq_length set to {_local_model.max_seq_length}")
+            model.max_seq_length = EMBED_MAX_SEQ_LENGTH
+            print(f"Embedding max_seq_length set to {model.max_seq_length}")
+        _local_model = model
         print("模型加载完成")
     return _local_model
 
@@ -81,8 +81,15 @@ def embed(texts: List[str]) -> List[List[float]]:
     if not texts:
         return []
     if EMBED_PROVIDER == "dashscope":
-        return _embed_dashscope(texts)
-    return _embed_local(texts)
+        vectors = _embed_dashscope(texts)
+    else:
+        vectors = _embed_local(texts)
+    dimensions = {len(vector) for vector in vectors}
+    if dimensions != {EMBED_DIM}:
+        raise ValueError(
+            f"embedding dimension mismatch: expected {EMBED_DIM}, got {dimensions}"
+        )
+    return vectors
 
 
 def embed_one(text: str) -> List[float]:
